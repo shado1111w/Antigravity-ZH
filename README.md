@@ -36,3 +36,7 @@ flowchart TD
 这是非官方工具。客户端升级可能改变资源结构，部分菜单和文案仍可能显示英文。
 
 语言开关实现参考 [a3974892-cmd/Antigravity-ZH](https://github.com/a3974892-cmd/Antigravity-ZH)。
+
+## 友情链接
+
+[LINUX DO 社区](https://linux.do/)

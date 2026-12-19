@@ -77,15 +77,50 @@ def embedded_zip(server):
     raise ValueError("找不到完整的内置界面资源。")
 
 
-def enable_i18n(js):
-    # 仅替换初始化调用中的 enabled 值，保留其余实验与语言回退逻辑。
-    pattern = rb'enabled:([\w$]+)\([\w$]+,\(\)=>[\w$]+\.then\([\w$]+=>[\w$]+\.storageService\)\)(?=,appConfigLocale:window\.__APP_CONFIG__\?\.locale)'
-    hits = list(re.finditer(pattern, js))
-    require(len(hits) == 1, "语言开关位置不唯一或版本不兼容。")
-    hit = hits[0]
-    start = js.find(b"async function " + hit[1] + b"(")
+def parse_version(version):
+    parts = [int(p) for p in re.findall(r"\d+", version)[:3]]
+    require(len(parts) >= 2, "无法解析客户端版本号。")
+    return tuple(parts + [0] * (3 - len(parts)))
+
+
+def verify_i18n_flag(js, func_name):
+    start = js.find(b"async function " + func_name + b"(")
     require(start >= 0 and b'"enable-i18n"' in js[start:start+600], "语言实验开关校验失败。")
-    return js[:hit.start()] + b"enabled:true" + js[hit.end():]
+
+
+def enable_i18n_241(js):
+    # 2.41.x：storageService 回调内联在开关调用中，无独立的 storageService 选项。
+    pattern = (
+        rb'enabled:([\w$]+)\([\w$]+,\(\)=>[\w$]+\.then\([\w$]+=>[\w$]+\.storageService\)\)'
+        rb',appConfigLocale:window\.__APP_CONFIG__\?\.locale\|\|void 0'
+    )
+    hits = list(re.finditer(pattern, js))
+    require(len(hits) == 1, "2.41.x 语言开关位置不唯一或版本不兼容。")
+    hit = hits[0]
+    verify_i18n_flag(js, hit[1])
+    return js[:hit.start()] + b'enabled:true,appConfigLocale:"zh-CN"' + js[hit.end():]
+
+
+def enable_i18n_242(js):
+    # 2.42.0+：新增 storageService 持久化与设置页语言选择器，storage getter 被提取为复用变量。
+    pattern = (
+        rb'enabled:([\w$]+)\([\w$]+,([\w$]+)\)'
+        rb'(,storageService:\2\(\),)'
+        rb'appConfigLocale:window\.__APP_CONFIG__\?\.locale\|\|void 0'
+    )
+    hits = list(re.finditer(pattern, js))
+    require(len(hits) == 1, "2.42.0+ 语言开关位置不唯一或版本不兼容。")
+    hit = hits[0]
+    verify_i18n_flag(js, hit[1])
+    replacement = b'enabled:true' + hit[3] + b'appConfigLocale:"zh-CN"'
+    return js[:hit.start()] + replacement + js[hit.end():]
+
+
+def enable_i18n(js, version):
+    # 按客户端版本分支处理，仅启用 i18n 并设置默认语言，保留其余实验与持久化逻辑。
+    if parse_version(version) >= (2, 42, 0):
+        return enable_i18n_242(js)
+    return enable_i18n_241(js)
 
 
 def resources():
@@ -97,10 +132,7 @@ def resources():
         zh, en = json.loads(z.read(ZH)), json.loads(z.read(EN))
         require(zh and zh.keys() == en.keys(), "官方语言包不完整。")
         files = {name: z.read(name) for name in names if not name.endswith("/")}
-    js = enable_i18n(files["main.js"])
-    key = b'enabled:true,appConfigLocale:window.__APP_CONFIG__?.locale||void 0'
-    require(js.count(key) == 1, "无法定位界面语言选项。")
-    files["main.js"] = js.replace(key, b'enabled:true,appConfigLocale:"zh-CN"')
+    files["main.js"] = enable_i18n(files["main.js"], version)
     return files, version, len(zh)
 
 

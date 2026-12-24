@@ -4,11 +4,13 @@
 
 ## 快速开始
 
-已在 macOS、zsh 和 Antigravity 2.41.x / 2.42.0 上验证（脚本按客户端版本号分别适配 2.41.x 与 2.42.0+ 的初始化结构）。需要将原版安装在 `/Applications/Antigravity.app`，并确保 Xcode 或命令行工具提供了 `/usr/bin/python3`。
+脚本适配 Antigravity 2.41.x、2.42.0、2.43.0 和 2.43.1 的语言初始化逻辑。需要使用 macOS 和 zsh，将原版安装在 `/Applications/Antigravity.app`，并确保 Xcode 或命令行工具提供了 `/usr/bin/python3`。
 
 1. 下载并解压仓库，或用 Git 克隆。保留两个 `.command` 文件在同一目录。
 2. 按 **⌘Q** 完全退出 Antigravity，双击 [一键开启中文.command](./一键开启中文.command)。
 3. 以后直接打开原版即可。官方更新后，脚本会在下次启动时读取新版资源。
+
+**从旧版脚本升级** 时，请重新运行一次新版开启脚本，以更新本机安装的 `local-ui.py`。可在仓库目录运行 `./一键开启中文.command --check` 检查当前客户端是否兼容。脚本默认使用简体中文，已在设置中保存的语言优先。
 
 **恢复默认语言** 时，按 **⌘Q** 退出客户端，双击 [恢复原版.command](./恢复原版.command)，再打开原版。
 

@@ -83,9 +83,9 @@ def parse_version(version):
     return tuple(parts + [0] * (3 - len(parts)))
 
 
-def verify_i18n_flag(js, func_name):
+def verify_i18n_flag(js, func_name, marker=b'"enable-i18n"'):
     start = js.find(b"async function " + func_name + b"(")
-    require(start >= 0 and b'"enable-i18n"' in js[start:start+600], "语言实验开关校验失败。")
+    require(start >= 0 and marker in js[start:start+600], "语言实验开关校验失败。")
 
 
 def enable_i18n_241(js):
@@ -102,23 +102,90 @@ def enable_i18n_241(js):
 
 
 def enable_i18n_242(js):
-    # 2.42.0+：新增 storageService 持久化与设置页语言选择器，storage getter 被提取为复用变量。
+    # 2.42.x：新增 storageService 持久化与设置页语言选择器，storage getter 被提取为复用变量。
     pattern = (
         rb'enabled:([\w$]+)\([\w$]+,([\w$]+)\)'
         rb'(,storageService:\2\(\),)'
         rb'appConfigLocale:window\.__APP_CONFIG__\?\.locale\|\|void 0'
     )
     hits = list(re.finditer(pattern, js))
-    require(len(hits) == 1, "2.42.0+ 语言开关位置不唯一或版本不兼容。")
+    require(len(hits) == 1, "2.42.x 语言开关位置不唯一或版本不兼容。")
     hit = hits[0]
     verify_i18n_flag(js, hit[1])
     replacement = b'enabled:true' + hit[3] + b'appConfigLocale:"zh-CN"'
     return js[:hit.start()] + replacement + js[hit.end():]
 
 
+def guard_i18n_watcher(js, name):
+    # 2.43.1 将监听移到独立函数。只处理该函数中同一 i18n 对象的成对开关。
+    signature = (rb'function ' + re.escape(name) + rb'\(\{i18n:([\w$]+),mendelProvider:[\w$]+,'
+                 rb'authStateProvider:[\w$]+,loadStorage:[\w$]+,devModeEnabled:[\w$]+,'
+                 rb'bootEnabledPromise:[\w$]+\}\)\{')
+    definitions = list(re.finditer(signature, js))
+    require(len(definitions) == 1, "2.43 语言监听函数不唯一或版本不兼容。")
+    fn = definitions[0]
+    body = js[fn.end():fn.end()+3000].partition(b"function ")[0]
+    toggle = re.escape(fn[1]) + rb'\.setEnabled\('
+    # 限定为同一回调的正反分支，不能跨过函数结束位置拼出一对调用。
+    pair = (rb',' + toggle + rb'!0,\s*(?P<db>[\w$]+)\)\):\([^{};]{0,200},'
+            rb'(?P<off>' + toggle + rb'!1,\s*(?P=db)\))\)\}')
+    matches = list(re.finditer(pair, body))
+    require(len(matches) == 1, "2.43 语言监听开关校验失败。")
+    start, end = matches[0].span("off")
+    return js[:fn.end()+start] + b'void 0' + js[fn.end()+end:]
+
+
+def enable_i18n_243(js):
+    # 2.43：初始化和后续实验变更监听共用一个 Promise，保留其余消费者。
+    pattern = (
+        rb'(?:\b(?:let|var|const)\s+|,\s*)(?P<ui>[\w$]+)=[\w$]+\(\{enabled:(?P<state>[\w$]+)'
+        rb',storageService:(?P<store>[\w$]+)\(\),appConfigLocale:'
+        rb'(?P<locale>window\.__APP_CONFIG__\?\.locale\|\|void 0),autoSwitchMode:"post_tos"\}\)'
+    )
+    hits = list(re.finditer(pattern, js))
+    require(len(hits) == 1, "2.43 语言初始化位置不唯一或版本不兼容。")
+    init = hits[0]
+    ui, state, store = (re.escape(init[key]) for key in ("ui", "state", "store"))
+    before = js[max(0, init.start()-600):init.start()]
+    source = re.findall(
+        rb'(?<![\w$])' + state + rb'=([\w$]+)\(([\w$]+,' + store + rb',[\w$]+)\)', before)
+    require(len(source) == 1, "2.43 语言开关来源不唯一或版本不兼容。")
+    flag, args = source[0]
+    verify_i18n_flag(js, flag, b'.getExperimentEnabled("enable-i18n")')
+    prefix = (js[:init.start("state")] + b'true' + js[init.end("state"):init.start("locale")]
+              + b'"zh-CN"' + js[init.end("locale"):init.end()])
+    tail = js[init.end():]
+
+    # 用初始化时的对象、存储、开关参数和 Promise 确认监听绑定，不依赖补丁版本号。
+    provider, _, dev = map(re.escape, args.split(b','))
+    binding = (
+        rb';\s*([\w$]+)\(\{i18n:' + ui + rb',mendelProvider:' + provider
+        + rb',authStateProvider:[\w$]+,loadStorage:' + store + rb',devModeEnabled:' + dev
+        + rb',bootEnabledPromise:' + state + rb'\}\)'
+    )
+    external = re.match(binding, tail)
+    if external:
+        return guard_i18n_watcher(prefix + tail, external[1])
+
+    # 2.43.0 的监听仍在初始化代码内。
+    watcher = (
+        rb'=[\w$]+\(' + re.escape(args) + rb',\((?P<on>[\w$]+),(?P<db>[\w$]+),[\w$]+\)=>\{'
+        rb'[^{}]{0,200}?"enable-i18n"[^{}]{0,200}?,(?P<call>' + ui + rb'\.setEnabled\((?P=on),(?P=db)\))'
+        rb'\):[\w$]+=\(\)=>\{[^{}]{0,100}\}\},' + state + rb'\),[\w$]+=' + ui + rb'\.dispose'
+    )
+    updates = list(re.finditer(watcher, tail[:1500]))
+    require(len(updates) == 1, "2.43 语言开关监听位置不唯一或版本不兼容。")
+    update = updates[0]
+    call = update.start("call")
+    return prefix + tail[:call] + update["on"] + b'&&' + tail[call:]
+
+
 def enable_i18n(js, version):
     # 按客户端版本分支处理，仅启用 i18n 并设置默认语言，保留其余实验与持久化逻辑。
-    if parse_version(version) >= (2, 42, 0):
+    parsed = parse_version(version)
+    if parsed >= (2, 43, 0):
+        return enable_i18n_243(js)
+    if parsed >= (2, 42, 0):
         return enable_i18n_242(js)
     return enable_i18n_241(js)
 
